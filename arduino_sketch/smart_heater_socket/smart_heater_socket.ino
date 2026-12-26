@@ -52,10 +52,53 @@ void setup() {
     historyLogger.begin();
 
     // 2. Kết nối WiFi qua WiFiManager (tự phát AP "SmartHeater-Setup" nếu chưa có WiFi)
+    WiFi.mode(WIFI_STA);
+    WiFi.setSleep(false);
+    WiFi.onEvent([](WiFiEvent_t event, WiFiEventInfo_t info) {
+        if (event == ARDUINO_EVENT_WIFI_STA_DISCONNECTED) {
+            uint8_t r = info.wifi_sta_disconnected.reason;
+            Serial.printf("[WiFi] Mat ket noi, ma loi (WIFI_REASON): %u", r);
+            if (r == 2 || r == 202) Serial.print(" (AUTH_EXPIRE / AUTH_FAIL - sai mat khau hoac chuan bao mat)");
+            else if (r == 15) Serial.print(" (4WAY_HANDSHAKE_TIMEOUT - sai mat khau hoac WPA3)");
+            else if (r == 201) Serial.print(" (NO_AP_FOUND - khong thay mang 2.4GHz)");
+            else if (r == 203) Serial.print(" (ASSOC_FAIL - bi router tu choi)");
+            else if (r == 204) Serial.print(" (HANDSHAKE_TIMEOUT)");
+            else if (r == 205) Serial.print(" (CONNECTION_FAIL)");
+            Serial.println();
+        }
+    });
+
     WiFiManager wm;
-    wm.setConfigPortalTimeout(180);
-    if (!wm.autoConnect(AP_SETUP_SSID)) {
-        Serial.println("Chua ket noi duoc WiFi, chay che do offline (BLE + Nut bam)...");
+    wm.setCleanConnect(true);        // Ngắt sạch trước mỗi lần kết nối lại
+    wm.setConnectTimeout(15);        // Mỗi lần thử tối đa 15 giây (thay vì treo 60s)
+    wm.setConnectRetries(2);         // Thử lại 2 lần
+    wm.setBreakAfterConfig(true);    // Thoát AP ngay sau khi lưu WiFi để thử STA sạch
+    wm.setConfigPortalTimeout(180);  // Timeout portal 3 phút
+
+    bool connected = wm.autoConnect(AP_SETUP_SSID);
+
+    // Fallback: tắt hẳn SoftAP rồi kết nối lại ở chế độ thuần STA (tránh xung đột kênh AP/STA trên ESP32)
+    if (!connected) {
+        String savedSsid = wm.getWiFiSSID(true);
+        String savedPass = wm.getWiFiPass(true);
+        if (!savedSsid.isEmpty()) {
+            Serial.printf("[WiFi] Thu ket noi lai o che do thuan STA toi: %s (MAC: %s)...\n",
+                          savedSsid.c_str(), WiFi.macAddress().c_str());
+            WiFi.softAPdisconnect(true);
+            WiFi.mode(WIFI_STA);
+            WiFi.disconnect(false, false);
+            delay(300);
+            WiFi.begin(savedSsid.c_str(), savedPass.c_str());
+            unsigned long t0 = millis();
+            while (WiFi.status() != WL_CONNECTED && millis() - t0 < 15000UL) {
+                delay(250);
+            }
+            connected = (WiFi.status() == WL_CONNECTED);
+        }
+    }
+
+    if (!connected) {
+        Serial.printf("Chua ket noi duoc WiFi (status=%d), chay che do offline (BLE + Nut bam)...\n", (int)WiFi.status());
     } else {
         Serial.print("Da ket noi WiFi! IP: ");
         Serial.println(WiFi.localIP());
