@@ -2,6 +2,7 @@
 #include <WiFi.h>
 #include <ESPmDNS.h>
 #include <WiFiManager.h>
+#include <esp_wifi.h>
 #include <time.h>
 
 #include "config.h"
@@ -53,14 +54,47 @@ void setup() {
 
     // 2. Kết nối WiFi qua WiFiManager (tự phát AP "SmartHeater-Setup" nếu chưa có WiFi)
     WiFi.mode(WIFI_STA);
+    WiFi.setAutoReconnect(false); // Tránh lỗi "sta is connecting, return error" khi WiFiManager thử lại
     WiFi.setSleep(false);
+    WiFi.setTxPower(WIFI_POWER_15dBm); // Giảm nhẹ từ 19.5dBm để tránh sụt áp RF trên board ESP32 mới
+
+    // Mở đủ kênh 1-13 (chuẩn Việt Nam) phòng trường hợp router dùng kênh 12 hoặc 13
+    wifi_country_t vnCountry = {};
+    strcpy(vnCountry.cc, "VN");
+    vnCountry.schan = 1;
+    vnCountry.nchan = 13;
+    vnCountry.max_tx_power = 60; // 15dBm (đơn vị 0.25dBm)
+    vnCountry.policy = WIFI_COUNTRY_POLICY_MANUAL;
+    esp_wifi_set_country(&vnCountry);
+
+    Serial.printf("[WiFi] MAC ESP32: %s\n", WiFi.macAddress().c_str());
+
+    // Quét nhanh 1 lần để kiểm tra cường độ sóng (RSSI), kênh và chuẩn bảo mật của router
+    int nNets = WiFi.scanNetworks(false, false);
+    Serial.printf("[WiFi] Tim thay %d mang 2.4GHz:\n", nNets);
+    for (int i = 0; i < nNets; i++) {
+        wifi_auth_mode_t auth = WiFi.encryptionType(i);
+        const char* authStr = "KHAC";
+        if (auth == WIFI_AUTH_OPEN) authStr = "OPEN";
+        else if (auth == WIFI_AUTH_WEP) authStr = "WEP";
+        else if (auth == WIFI_AUTH_WPA_PSK) authStr = "WPA";
+        else if (auth == WIFI_AUTH_WPA2_PSK) authStr = "WPA2";
+        else if (auth == WIFI_AUTH_WPA_WPA2_PSK) authStr = "WPA/WPA2";
+        else if (auth == WIFI_AUTH_WPA2_ENTERPRISE) authStr = "ENTERPRISE(khong ho tro)";
+        else if (auth == WIFI_AUTH_WPA3_PSK) authStr = "WPA3(de loi)";
+        else if (auth == WIFI_AUTH_WPA2_WPA3_PSK) authStr = "WPA2/WPA3";
+        Serial.printf("  - %-24s | RSSI: %4d dBm | Kenh: %2d | %s\n",
+                      WiFi.SSID(i).c_str(), WiFi.RSSI(i), WiFi.channel(i), authStr);
+    }
+    WiFi.scanDelete();
+
     WiFi.onEvent([](WiFiEvent_t event, WiFiEventInfo_t info) {
         if (event == ARDUINO_EVENT_WIFI_STA_DISCONNECTED) {
             uint8_t r = info.wifi_sta_disconnected.reason;
             Serial.printf("[WiFi] Mat ket noi, ma loi (WIFI_REASON): %u", r);
-            if (r == 2 || r == 202) Serial.print(" (AUTH_EXPIRE / AUTH_FAIL - sai mat khau hoac chuan bao mat)");
+            if (r == 2 || r == 202) Serial.print(" (AUTH_EXPIRE / AUTH_FAIL - sai mat khau, RF yeu, hoac AP tu choi)");
             else if (r == 15) Serial.print(" (4WAY_HANDSHAKE_TIMEOUT - sai mat khau hoac WPA3)");
-            else if (r == 201) Serial.print(" (NO_AP_FOUND - khong thay mang 2.4GHz)");
+            else if (r == 201) Serial.print(" (NO_AP_FOUND - khong thay song / mat beacon)");
             else if (r == 203) Serial.print(" (ASSOC_FAIL - bi router tu choi)");
             else if (r == 204) Serial.print(" (HANDSHAKE_TIMEOUT)");
             else if (r == 205) Serial.print(" (CONNECTION_FAIL)");
@@ -71,7 +105,7 @@ void setup() {
     WiFiManager wm;
     wm.setCleanConnect(true);        // Ngắt sạch trước mỗi lần kết nối lại
     wm.setConnectTimeout(15);        // Mỗi lần thử tối đa 15 giây (thay vì treo 60s)
-    wm.setConnectRetries(2);         // Thử lại 2 lần
+    wm.setConnectRetries(1);         // Tránh xung đột retry trong WiFiManager
     wm.setBreakAfterConfig(true);    // Thoát AP ngay sau khi lưu WiFi để thử STA sạch
     wm.setConfigPortalTimeout(180);  // Timeout portal 3 phút
 
@@ -87,7 +121,7 @@ void setup() {
             WiFi.softAPdisconnect(true);
             WiFi.mode(WIFI_STA);
             WiFi.disconnect(false, false);
-            delay(300);
+            delay(400);
             WiFi.begin(savedSsid.c_str(), savedPass.c_str());
             unsigned long t0 = millis();
             while (WiFi.status() != WL_CONNECTED && millis() - t0 < 15000UL) {
@@ -100,6 +134,7 @@ void setup() {
     if (!connected) {
         Serial.printf("Chua ket noi duoc WiFi (status=%d), chay che do offline (BLE + Nut bam)...\n", (int)WiFi.status());
     } else {
+        WiFi.setAutoReconnect(true);
         Serial.print("Da ket noi WiFi! IP: ");
         Serial.println(WiFi.localIP());
 
