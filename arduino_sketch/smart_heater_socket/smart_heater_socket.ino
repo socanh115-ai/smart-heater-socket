@@ -58,7 +58,9 @@ void setup() {
     // BẮT BUỘC giữ modem sleep (WIFI_PS_MIN_MODEM) khi chạy chung WiFi + BLE trên ESP32,
     // nếu tắt (WiFi.setSleep(false)) sẽ bị crash abort() khi gọi NimBLEDevice::init()!
     WiFi.setSleep(WIFI_PS_MIN_MODEM);
+    #if defined(ESP_ARDUINO_VERSION) && (ESP_ARDUINO_VERSION >= ESP_ARDUINO_VERSION_VAL(2, 0, 4))
     WiFi.setMinSecurity(WIFI_AUTH_WPA_PSK); // Hỗ trợ cả router WPA/WPA2 mixed (TKIP/AES)
+    #endif
     WiFi.setTxPower(WIFI_POWER_15dBm);     // Giảm nhẹ từ 19.5dBm để tránh sụt áp RF trên board ESP32 mới
 
     // Mở đủ kênh 1-13 (chuẩn Việt Nam) phòng trường hợp router dùng kênh 12 hoặc 13
