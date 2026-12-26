@@ -44,7 +44,7 @@ Dự án ổ cắm thông minh điều khiển máy sưởi dầu 2000W (~9.1A @
 ### Cách 1: Dùng Arduino IDE (File `.ino`)
 1. Mở file **`arduino_sketch/smart_heater_socket/smart_heater_socket.ino`** bằng Arduino IDE.
 2. Cài thêm 3 thư viện trong **Library Manager**:
-   - `NimBLE-Arduino` (bởi h2zero, bản 1.4.x)
+   - `NimBLE-Arduino` (bởi h2zero, hỗ trợ cả bản **1.4.x** và **2.x**)
    - `ArduinoJson` (bởi Benoit Blanchon, bản 7.x)
    - `WiFiManager` (bởi tzapu, bản 2.0.x)
 3. Trong menu **Tools**:

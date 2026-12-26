@@ -4,6 +4,41 @@
 static BleSensorManager* g_bleMgr = nullptr;
 static const NimBLEUUID ENV_SERVICE_UUID((uint16_t)0x181A);
 
+// Tự động tương thích cả NimBLE-Arduino 2.x (NIMBLE_CPP_SCAN_H_) và 1.4.x
+#if defined(NIMBLE_CPP_SCAN_H_)
+#define NIMBLE_V2 1
+#else
+#define NIMBLE_V2 0
+#endif
+
+#if NIMBLE_V2
+class XiaomiScanCallbacks : public NimBLEScanCallbacks {
+    void onResult(const NimBLEAdvertisedDevice* advertisedDevice) override {
+        if (!g_bleMgr) return;
+        if (!advertisedDevice->haveServiceData()) return;
+
+        std::string serviceData = advertisedDevice->getServiceData(ENV_SERVICE_UUID);
+        if (serviceData.empty()) return;
+
+        String mac = String(advertisedDevice->getAddress().toString().c_str());
+        String name = advertisedDevice->haveName() ? String(advertisedDevice->getName().c_str()) : "Xiaomi-BLE";
+        int rssi = advertisedDevice->getRSSI();
+
+        g_bleMgr->handleAdvertisedDevice(
+            mac,
+            name,
+            rssi,
+            reinterpret_cast<const uint8_t*>(serviceData.data()),
+            serviceData.length()
+        );
+    }
+
+    void onScanEnd(const NimBLEScanResults& results, int reason) override {
+        (void)results;
+        (void)reason;
+    }
+};
+#else
 class XiaomiAdvertisedCallbacks : public NimBLEAdvertisedDeviceCallbacks {
     void onResult(NimBLEAdvertisedDevice* advertisedDevice) override {
         if (!g_bleMgr) return;
@@ -28,7 +63,9 @@ class XiaomiAdvertisedCallbacks : public NimBLEAdvertisedDeviceCallbacks {
 
 static void onBleScanComplete(NimBLEScanResults results) {
     // NimBLE tự giải phóng khi clearResults() được gọi ở vòng lặp hoặc lần quét tiếp theo
+    (void)results;
 }
+#endif
 
 String BleSensorManager::normalizeMac(const String& mac) {
     String out = mac;
@@ -45,7 +82,11 @@ void BleSensorManager::begin(const String& targetMac) {
 
     NimBLEDevice::init("");
     NimBLEScan* scan = NimBLEDevice::getScan();
+#if NIMBLE_V2
+    scan->setScanCallbacks(new XiaomiScanCallbacks(), true);
+#else
     scan->setAdvertisedDeviceCallbacks(new XiaomiAdvertisedCallbacks(), true);
+#endif
     scan->setActiveScan(false); // Passive scan tiết kiệm tài nguyên, không ảnh hưởng WiFi
     scan->setInterval(100);
     scan->setWindow(45);
@@ -58,7 +99,11 @@ void BleSensorManager::startScan() {
     NimBLEScan* scan = NimBLEDevice::getScan();
     if (!scan->isScanning()) {
         scan->clearResults();
-        scan->start(5, onBleScanComplete, false); // Quét 5 giây non-blocking
+#if NIMBLE_V2
+        scan->start(5000, false, true); // Quét 5000ms (5 giây) non-blocking trên NimBLE 2.x
+#else
+        scan->start(5, onBleScanComplete, false); // Quét 5 giây non-blocking trên NimBLE 1.4.x
+#endif
         _lastScanStartMs = millis();
         _scanning = true;
     }
