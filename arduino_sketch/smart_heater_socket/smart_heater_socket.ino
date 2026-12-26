@@ -55,8 +55,11 @@ void setup() {
     // 2. Kết nối WiFi qua WiFiManager (tự phát AP "SmartHeater-Setup" nếu chưa có WiFi)
     WiFi.mode(WIFI_STA);
     WiFi.setAutoReconnect(false); // Tránh lỗi "sta is connecting, return error" khi WiFiManager thử lại
-    WiFi.setSleep(false);
-    WiFi.setTxPower(WIFI_POWER_15dBm); // Giảm nhẹ từ 19.5dBm để tránh sụt áp RF trên board ESP32 mới
+    // BẮT BUỘC giữ modem sleep (WIFI_PS_MIN_MODEM) khi chạy chung WiFi + BLE trên ESP32,
+    // nếu tắt (WiFi.setSleep(false)) sẽ bị crash abort() khi gọi NimBLEDevice::init()!
+    WiFi.setSleep(WIFI_PS_MIN_MODEM);
+    WiFi.setMinSecurity(WIFI_AUTH_WPA_PSK); // Hỗ trợ cả router WPA/WPA2 mixed (TKIP/AES)
+    WiFi.setTxPower(WIFI_POWER_15dBm);     // Giảm nhẹ từ 19.5dBm để tránh sụt áp RF trên board ESP32 mới
 
     // Mở đủ kênh 1-13 (chuẩn Việt Nam) phòng trường hợp router dùng kênh 12 hoặc 13
     wifi_country_t vnCountry = {};
@@ -84,7 +87,7 @@ void setup() {
         else if (auth == WIFI_AUTH_WPA3_PSK) authStr = "WPA3(de loi)";
         else if (auth == WIFI_AUTH_WPA2_WPA3_PSK) authStr = "WPA2/WPA3";
         Serial.printf("  - %-24s | RSSI: %4d dBm | Kenh: %2d | %s\n",
-                      WiFi.SSID(i).c_str(), WiFi.RSSI(i), WiFi.channel(i), authStr);
+                      WiFi.SSID(i).c_str(), (int)WiFi.RSSI(i), (int)WiFi.channel(i), authStr);
     }
     WiFi.scanDelete();
 
@@ -92,7 +95,7 @@ void setup() {
         if (event == ARDUINO_EVENT_WIFI_STA_DISCONNECTED) {
             uint8_t r = info.wifi_sta_disconnected.reason;
             Serial.printf("[WiFi] Mat ket noi, ma loi (WIFI_REASON): %u", r);
-            if (r == 2 || r == 202) Serial.print(" (AUTH_EXPIRE / AUTH_FAIL - sai mat khau, RF yeu, hoac AP tu choi)");
+            if (r == 2 || r == 202) Serial.print(" (AUTH_EXPIRE / AUTH_FAIL - sai mat khau, PMF/WPA2, hoac AP tu choi)");
             else if (r == 15) Serial.print(" (4WAY_HANDSHAKE_TIMEOUT - sai mat khau hoac WPA3)");
             else if (r == 201) Serial.print(" (NO_AP_FOUND - khong thay song / mat beacon)");
             else if (r == 203) Serial.print(" (ASSOC_FAIL - bi router tu choi)");
@@ -111,18 +114,28 @@ void setup() {
 
     bool connected = wm.autoConnect(AP_SETUP_SSID);
 
-    // Fallback: tắt hẳn SoftAP rồi kết nối lại ở chế độ thuần STA (tránh xung đột kênh AP/STA trên ESP32)
+    // Fallback: tắt hẳn SoftAP + tắt PMF + mở chuẩn WPA/WPA2 rồi kết nối lại ở chế độ thuần STA
     if (!connected) {
         String savedSsid = wm.getWiFiSSID(true);
         String savedPass = wm.getWiFiPass(true);
         if (!savedSsid.isEmpty()) {
-            Serial.printf("[WiFi] Thu ket noi lai o che do thuan STA toi: %s (MAC: %s)...\n",
-                          savedSsid.c_str(), WiFi.macAddress().c_str());
+            Serial.printf("[WiFi] Thu lai thuan STA (PMF=off, WPA/WPA2): %s | passLen=%u | MAC=%s\n",
+                          savedSsid.c_str(), (unsigned)savedPass.length(), WiFi.macAddress().c_str());
             WiFi.softAPdisconnect(true);
             WiFi.mode(WIFI_STA);
+            WiFi.setSleep(WIFI_PS_MIN_MODEM);
             WiFi.disconnect(false, false);
             delay(400);
-            WiFi.begin(savedSsid.c_str(), savedPass.c_str());
+
+            wifi_config_t staConf = {};
+            strncpy(reinterpret_cast<char*>(staConf.sta.ssid), savedSsid.c_str(), sizeof(staConf.sta.ssid) - 1);
+            strncpy(reinterpret_cast<char*>(staConf.sta.password), savedPass.c_str(), sizeof(staConf.sta.password) - 1);
+            staConf.sta.threshold.authmode = savedPass.isEmpty() ? WIFI_AUTH_OPEN : WIFI_AUTH_WPA_PSK;
+            staConf.sta.pmf_cfg.capable = false;
+            staConf.sta.pmf_cfg.required = false;
+            esp_wifi_set_config(WIFI_IF_STA, &staConf);
+            esp_wifi_connect();
+
             unsigned long t0 = millis();
             while (WiFi.status() != WL_CONNECTED && millis() - t0 < 15000UL) {
                 delay(250);
